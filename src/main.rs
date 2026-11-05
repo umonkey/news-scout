@@ -2,7 +2,7 @@ mod domains;
 mod infra;
 mod services;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use infra::config::Config;
 use infra::telegram_bot::TelegramBot;
 use infra::util;
@@ -15,6 +15,9 @@ use tokio::sync::watch;
 /// shutdown signal before the process exits anyway.
 const SHUTDOWN_GRACE_SECS: u64 = 10;
 
+/// Usage line for the `report` command.
+const REPORT_USAGE: &str = "Usage: news-scout report <chat_id> <prompt_file> [--send]";
+
 fn spawn_signal_watcher(tx: &watch::Sender<bool>) {
     let tx = tx.clone();
 
@@ -22,6 +25,42 @@ fn spawn_signal_watcher(tx: &watch::Sender<bool>) {
         util::shutdown_signal().await;
         let _ = tx.send(true);
     });
+}
+
+/// Parses the arguments of the `report` command. `--send` may appear anywhere
+/// after the command name; the remaining arguments are the chat id and the
+/// prompt file, in that order.
+fn parse_report_args(args: &[String]) -> Result<(i64, &str, bool)> {
+    let mut send = false;
+    let mut positional = Vec::new();
+
+    for arg in args {
+        match arg.as_str() {
+            "--send" => send = true,
+            flag if flag.starts_with("--") => {
+                return Err(anyhow!("Unknown flag: {flag}\n{REPORT_USAGE}"));
+            }
+            value => positional.push(value),
+        }
+    }
+
+    let chat_id = positional
+        .first()
+        .copied()
+        .ok_or_else(|| anyhow!("{REPORT_USAGE}"))?
+        .parse::<i64>()
+        .map_err(|e| anyhow!("Invalid chat id: {e}\n{REPORT_USAGE}"))?;
+
+    let prompt_path = positional
+        .get(1)
+        .copied()
+        .ok_or_else(|| anyhow!("{REPORT_USAGE}"))?;
+
+    if let Some(extra) = positional.get(2) {
+        return Err(anyhow!("Unexpected argument: {extra}\n{REPORT_USAGE}"));
+    }
+
+    Ok((chat_id, prompt_path, send))
 }
 
 #[tokio::main]
@@ -156,17 +195,11 @@ async fn main() -> Result<()> {
                 .await?;
         }
         "report" => {
-            let chat_id = args
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("Usage: news-scout report <chat_id> <prompt_file>"))?
-                .parse::<i64>()?;
-
-            let prompt_path = args.get(3).ok_or_else(|| {
-                anyhow::anyhow!("Usage: news-scout report <chat_id> <prompt_file>")
-            })?;
+            let report_args = args.get(2..).unwrap_or_default();
+            let (chat_id, prompt_path, send) = parse_report_args(report_args)?;
 
             let service = services::report::ReportService::new(config).await?;
-            service.run(chat_id, prompt_path).await?;
+            service.run(chat_id, prompt_path, send).await?;
         }
         _ => {
             eprintln!("Unknown command: {command}");
@@ -176,4 +209,48 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn test_parse_report_args_without_send() {
+        let values = args(&["-1001", "prompt.md"]);
+        let (chat_id, prompt_path, send) = parse_report_args(&values).unwrap();
+
+        assert_eq!(chat_id, -1001);
+        assert_eq!(prompt_path, "prompt.md");
+        assert!(!send);
+    }
+
+    #[test]
+    fn test_parse_report_args_accepts_send_anywhere() {
+        let leading = args(&["--send", "-1001", "prompt.md"]);
+        assert!(parse_report_args(&leading).unwrap().2);
+
+        let trailing = args(&["-1001", "prompt.md", "--send"]);
+        assert!(parse_report_args(&trailing).unwrap().2);
+    }
+
+    #[test]
+    fn test_parse_report_args_rejects_missing_positional() {
+        assert!(parse_report_args(&args(&["-1001"])).is_err());
+        assert!(parse_report_args(&args(&[])).is_err());
+    }
+
+    #[test]
+    fn test_parse_report_args_rejects_unknown_flag() {
+        assert!(parse_report_args(&args(&["-1001", "prompt.md", "--nope"])).is_err());
+    }
+
+    #[test]
+    fn test_parse_report_args_rejects_extra_positional() {
+        assert!(parse_report_args(&args(&["-1001", "prompt.md", "extra"])).is_err());
+    }
 }

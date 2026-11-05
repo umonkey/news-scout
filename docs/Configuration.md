@@ -54,17 +54,17 @@ It requires `OPENROUTER_API_KEY` and uses `OPENROUTER_MODEL` (defaults to `googl
 
 ## Daily report
 
-The `report` command analyzes stored messages for one chat and posts the model's summary to the configured report target:
+The `report` command analyzes stored messages for one chat and prints or posts the model's summary:
 
 ```bash
-news-scout report <chat_id> <prompt_file>
+news-scout report <chat_id> <prompt_file> [--send]
 ```
 
 It covers exactly the previous calendar day in container-local time: the window is `[yesterday 00:00, today 00:00)`, regardless of when the command runs. `<chat_id>` is the Bot API dialog id as stored in the `messages` table (for example `-1001234567890`), and `<prompt_file>` is read at run time.
 
 Messages come from the local SQLite database, not Telegram, so the command can run alongside the daemon. Only chats inside the monitored `NEWS_FOLDER` are stored by the reader: a chat outside the folder, or one the reader has not indexed yet, yields no messages. When the window is empty, the command logs a line and exits successfully without sending anything.
 
-The prompt file is prepended to the message log and the whole text is sent as a single user message to the model. The log is truncated to the newest `REPORT_MAX_CHARS` characters (default 100,000; `0` disables truncation), and the summary is posted in Telegram-sized chunks.
+The prompt file is prepended to the message log and the whole text is sent as a single user message to the model. The log is truncated to the newest `REPORT_MAX_CHARS` characters (default 100,000; `0` disables truncation). By default the summary is printed to stdout; pass `--send` to post it to the configured report target in Telegram-sized chunks.
 
 The `report` command does not use the `send` system prompt; its prompt comes from the file passed on the command line. It still requires `OPENROUTER_API_KEY`, `REPORT_CHAT_ID`, `REPORT_TOKEN`, and the Telegram application credentials, because configuration is loaded before the command runs.
 

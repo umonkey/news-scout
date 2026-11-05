@@ -41,7 +41,7 @@ impl ReportService {
         })
     }
 
-    pub async fn run(&self, chat_id: i64, prompt_path: &str) -> Result<()> {
+    pub async fn run(&self, chat_id: i64, prompt_path: &str, send: bool) -> Result<()> {
         // 1. Read the prompt.
         let prompt = fs::read_to_string(prompt_path)
             .with_context(|| format!("cannot read prompt file {prompt_path}"))?;
@@ -84,15 +84,19 @@ impl ReportService {
         let input = format!("{}\n\n{}", prompt.trim_end(), log);
         let summary = self.llm.complete(None, input).await?;
 
-        // 7. Send in Telegram-safe chunks.
-        for chunk in split_message(summary.trim(), 4000) {
-            self.bot.send_message(&chunk).await?;
-        }
+        // 7. Either print the summary or post it to the report chat.
+        if send {
+            for chunk in split_message(summary.trim(), 4000) {
+                self.bot.send_message(&chunk).await?;
+            }
 
-        log::info!(
-            "Sent report for chat {chat_id} covering {} message(s).",
-            messages.len()
-        );
+            log::info!(
+                "Sent report for chat {chat_id} covering {} message(s).",
+                messages.len()
+            );
+        } else {
+            println!("{}", summary.trim());
+        }
 
         Ok(())
     }

@@ -25,7 +25,7 @@ The application takes a single command as its first argument:
 - `read`: start only the reader, which watches Telegram and queues matching messages.
 - `send`: start only the send daemon, which processes queued candidates with the LLM system prompt from `analyze-prompt.md` (overridable) and posts the approved messages.
 - `send-test-report`: send a test message to the configured report target.
-- `report <chat_id> <prompt_file>`: analyze the previous full local day of stored messages for that chat with the given prompt and post the summary to the report chat. The chat must be in the monitored `NEWS_FOLDER` and already indexed by the reader.
+- `report <chat_id> <prompt_file> [--send]`: analyze the previous full local day of stored messages for that chat with the given prompt. Without `--send` the summary is printed to stdout; with it, the summary is posted to the report chat. The chat must be in the monitored `NEWS_FOLDER` and already indexed by the reader.
 
 ## Setting up
 
