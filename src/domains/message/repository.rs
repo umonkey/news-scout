@@ -98,6 +98,42 @@ impl MessageRepository {
         Ok(messages)
     }
 
+    /// Returns the messages of `chat_id` in the half-open window
+    /// `[from_ts, to_ts)`, oldest first.
+    pub async fn get_messages_between(
+        &self,
+        chat_id: i64,
+        from_ts: i64,
+        to_ts: i64,
+    ) -> Result<Vec<Message>> {
+        let mut rows = self
+            .connection
+            .query(
+                "SELECT id, chat_id, sender_id, timestamp, text, processed, topic_id
+                 FROM messages
+                 WHERE chat_id = ? AND timestamp >= ? AND timestamp < ?
+                 ORDER BY timestamp ASC, id ASC",
+                (chat_id, from_ts, to_ts),
+            )
+            .await?;
+
+        let mut messages = Vec::new();
+
+        while let Some(row) = rows.next().await? {
+            messages.push(Message {
+                id: row.get(0)?,
+                chat_id: row.get(1)?,
+                sender_id: row.get(2)?,
+                timestamp: row.get(3)?,
+                text: row.get(4)?,
+                processed: row.get::<i64>(5)? as i32,
+                topic_id: row.get(6)?,
+            });
+        }
+
+        Ok(messages)
+    }
+
     pub async fn cleanup(&self, age_seconds: i64) -> Result<usize> {
         let cutoff = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -325,5 +361,50 @@ mod tests {
 
         let latest = repo.latest_message_id(1).await.unwrap();
         assert_eq!(latest, Some(2));
+    }
+
+    #[tokio::test]
+    async fn test_get_messages_between_filters_by_window_and_chat() {
+        let db = setup_db().await;
+        let repo = MessageRepository::new(db.connection);
+
+        let chat_id = 1;
+        let other_chat_id = 2;
+        let from = 1_000;
+        let to = 2_000;
+
+        // Deliberately inserted out of timestamp order so the assertion on the
+        // result order exercises `ORDER BY timestamp ASC, id ASC`.
+        let rows = [
+            (3, chat_id, to - 1, "at-to-minus-one"),
+            (1, chat_id, from - 1, "before-window"),
+            (2, chat_id, from, "at-from"),
+            (4, chat_id, to, "at-to"),
+            (5, other_chat_id, from, "other-chat"),
+        ];
+
+        for (id, chat, timestamp, text) in rows {
+            repo.save_message(Message {
+                id,
+                chat_id: chat,
+                sender_id: 1,
+                timestamp,
+                text: text.to_string(),
+                processed: 0,
+                topic_id: None,
+            })
+            .await
+            .unwrap();
+        }
+
+        let messages = repo.get_messages_between(chat_id, from, to).await.unwrap();
+
+        let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+
+        // `to` is excluded (half-open window) and the other chat is filtered out.
+        assert_eq!(texts, ["at-from", "at-to-minus-one"]);
+
+        let timestamps: Vec<i64> = messages.iter().map(|m| m.timestamp).collect();
+        assert_eq!(timestamps, [from, to - 1]);
     }
 }

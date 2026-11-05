@@ -1,18 +1,16 @@
 use crate::domains::news_candidates::{NewsCandidate, NewsCandidateRepository};
 use crate::infra::config::Config;
 use crate::infra::db::Db;
+use crate::infra::llm::LlmClient;
 use crate::infra::telegram_bot::TelegramBot;
 use crate::infra::util;
 use crate::infra::util::ShutdownRx;
 use anyhow::{Result, anyhow};
-use rig::completion::{AssistantContent, CompletionModel, Message};
-use rig::prelude::*;
-use rig::providers::openrouter;
 
 pub struct SendService {
     candidate_repo: NewsCandidateRepository,
     bot: TelegramBot,
-    model: openrouter::CompletionModel,
+    llm: LlmClient,
     prompt: String,
 }
 
@@ -21,10 +19,14 @@ impl SendService {
         let db = Db::new(&config.database_path).await?;
         let candidate_repo = NewsCandidateRepository::new(db.connection);
 
-        // Pin the default HTTP client: the OpenRouter provider threads its `H`
-        // type parameter through `completion_model`, so it cannot be inferred.
-        let client: openrouter::Client = openrouter::Client::new(&config.openrouter_api_key)?;
-        let model = client.completion_model(config.openrouter_model.as_str());
+        let llm = LlmClient::new(&config.openrouter_api_key, &config.openrouter_model)?;
+
+        let prompt = config.prompt.clone().ok_or_else(|| {
+            anyhow!(
+                "no system prompt: set NEWS_SCOUT_PROMPT, NEWS_SCOUT_PROMPT_FILE, \
+                 or provide analyze-prompt.md"
+            )
+        })?;
 
         let bot = TelegramBot::new(
             config.report_token.clone(),
@@ -35,8 +37,8 @@ impl SendService {
         Ok(Self {
             candidate_repo,
             bot,
-            model,
-            prompt: config.prompt,
+            llm,
+            prompt,
         })
     }
 
@@ -96,22 +98,10 @@ impl SendService {
     }
 
     async fn process(&self, candidate: &NewsCandidate) -> Result<()> {
-        let response = self
-            .model
-            .completion_request(Message::user(build_user_message(candidate)))
-            .preamble(self.prompt.clone())
-            .send()
+        let text = self
+            .llm
+            .complete(Some(self.prompt.clone()), build_user_message(candidate))
             .await?;
-
-        let text = response
-            .choice
-            .iter()
-            .filter_map(|content| match content {
-                AssistantContent::Text(t) => Some(t.text.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
 
         if is_ignore(&text) {
             log::info!(

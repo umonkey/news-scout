@@ -38,7 +38,8 @@ pub struct Config {
     pub exclude_from: Vec<i64>,
     pub max_message_age: i64,
     pub news_folder: String,
-    pub prompt: String,
+    pub prompt: Option<String>,
+    pub report_max_chars: usize,
 }
 
 fn default_database_path() -> String {
@@ -55,6 +56,10 @@ fn default_max_message_age() -> i64 {
 
 fn default_news_folder() -> String {
     "News".to_string()
+}
+
+fn default_report_max_chars() -> usize {
+    100_000
 }
 
 fn default_session_file() -> String {
@@ -86,6 +91,8 @@ impl Config {
             prompt: resolve_prompt(get_value("NEWS_SCOUT_PROMPT")?, |path| {
                 fs::read_to_string(path).map_err(anyhow::Error::from)
             })?,
+            report_max_chars: get_parsed("REPORT_MAX_CHARS")?
+                .unwrap_or_else(default_report_max_chars),
         })
     }
 }
@@ -138,19 +145,14 @@ fn get_value_with(
 
 /// Resolves the system prompt from an optional inline/file value, falling back
 /// to reading [`DEFAULT_PROMPT_FILE`] from the current directory. A missing
-/// prompt is a hard error.
+/// prompt resolves to `None`; commands that need one enforce it themselves.
 fn resolve_prompt(
     value: Option<String>,
     read_file: impl Fn(&str) -> Result<String>,
-) -> Result<String> {
+) -> Result<Option<String>> {
     match value {
-        Some(prompt) => Ok(prompt),
-        None => read_file(DEFAULT_PROMPT_FILE).with_context(|| {
-            format!(
-                "cannot read {DEFAULT_PROMPT_FILE} (expected in the current directory; \
-                 set NEWS_SCOUT_PROMPT or NEWS_SCOUT_PROMPT_FILE to override)"
-            )
-        }),
+        Some(prompt) => Ok(Some(prompt)),
+        None => Ok(read_file(DEFAULT_PROMPT_FILE).ok()),
     }
 }
 
@@ -334,7 +336,7 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(prompt, "inline prompt");
+        assert_eq!(prompt.as_deref(), Some("inline prompt"));
     }
 
     #[test]
@@ -346,17 +348,18 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(prompt, "file prompt");
+        assert_eq!(prompt.as_deref(), Some("file prompt"));
     }
 
     #[test]
-    fn test_resolve_prompt_missing_default_file_is_hard_error() {
-        let result = resolve_prompt(None, |_| Err(anyhow!("cannot read: boom")));
+    fn test_resolve_prompt_missing_default_file_is_none() {
+        let prompt = resolve_prompt(None, |_| Err(anyhow!("cannot read: boom"))).unwrap();
 
-        assert!(result.is_err());
+        assert_eq!(prompt, None);
+    }
 
-        let error = result.unwrap_err().to_string();
-        assert!(error.contains("analyze-prompt.md"));
-        assert!(error.contains("NEWS_SCOUT_PROMPT"));
+    #[test]
+    fn test_default_report_max_chars() {
+        assert_eq!(default_report_max_chars(), 100_000);
     }
 }

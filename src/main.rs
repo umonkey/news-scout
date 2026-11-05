@@ -32,7 +32,7 @@ async fn main() -> Result<()> {
     let command = match args.get(1) {
         Some(cmd) => cmd.as_str(),
         None => {
-            eprintln!("Usage: news-scout <run|read|send|send-test-report>");
+            eprintln!("Usage: news-scout <run|read|send|send-test-report|report>");
             std::process::exit(1);
         }
     };
@@ -155,9 +155,22 @@ async fn main() -> Result<()> {
             bot.send_message("This is where forwarded messages will go.")
                 .await?;
         }
+        "report" => {
+            let chat_id = args
+                .get(2)
+                .ok_or_else(|| anyhow::anyhow!("Usage: news-scout report <chat_id> <prompt_file>"))?
+                .parse::<i64>()?;
+
+            let prompt_path = args.get(3).ok_or_else(|| {
+                anyhow::anyhow!("Usage: news-scout report <chat_id> <prompt_file>")
+            })?;
+
+            let service = services::report::ReportService::new(config).await?;
+            service.run(chat_id, prompt_path).await?;
+        }
         _ => {
             eprintln!("Unknown command: {command}");
-            eprintln!("Usage: news-scout [run|read|send|send-test-report]");
+            eprintln!("Usage: news-scout [run|read|send|send-test-report|report]");
             std::process::exit(1);
         }
     }

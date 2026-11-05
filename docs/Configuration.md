@@ -48,9 +48,25 @@ Messages that pass the keyword filter are not posted directly. The reader queues
 
 LLM or Telegram failures are reported to Sentry, the candidate is kept, and the daemon retries after a delay.
 
-Every command resolves the system prompt once at startup: it is read from `analyze-prompt.md` in the working directory, unless overridden by `NEWS_SCOUT_PROMPT` (inline text) or `NEWS_SCOUT_PROMPT_FILE` (a path whose contents are read). A missing prompt (no override and no default file) is a hard error. Tune it to control what the model ignores and how it rewrites the approved messages.
+The `send` and `run` commands resolve the system prompt once at startup: it is read from `analyze-prompt.md` in the working directory, unless overridden by `NEWS_SCOUT_PROMPT` (inline text) or `NEWS_SCOUT_PROMPT_FILE` (a path whose contents are read). A missing prompt (no override and no default file) is a hard error for them. Tune it to control what the model ignores and how it rewrites the approved messages.
 
 It requires `OPENROUTER_API_KEY` and uses `OPENROUTER_MODEL` (defaults to `google/gemini-3.8-flash`).
+
+## Daily report
+
+The `report` command analyzes stored messages for one chat and posts the model's summary to the configured report target:
+
+```bash
+news-scout report <chat_id> <prompt_file>
+```
+
+It covers exactly the previous calendar day in container-local time: the window is `[yesterday 00:00, today 00:00)`, regardless of when the command runs. `<chat_id>` is the Bot API dialog id as stored in the `messages` table (for example `-1001234567890`), and `<prompt_file>` is read at run time.
+
+Messages come from the local SQLite database, not Telegram, so the command can run alongside the daemon. Only chats inside the monitored `NEWS_FOLDER` are stored by the reader: a chat outside the folder, or one the reader has not indexed yet, yields no messages. When the window is empty, the command logs a line and exits successfully without sending anything.
+
+The prompt file is prepended to the message log and the whole text is sent as a single user message to the model. The log is truncated to the newest `REPORT_MAX_CHARS` characters (default 100,000; `0` disables truncation), and the summary is posted in Telegram-sized chunks.
+
+The `report` command does not use the `send` system prompt; its prompt comes from the file passed on the command line. It still requires `OPENROUTER_API_KEY`, `REPORT_CHAT_ID`, `REPORT_TOKEN`, and the Telegram application credentials, because configuration is loaded before the command runs.
 
 ## Exclusions
 

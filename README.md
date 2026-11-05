@@ -25,6 +25,7 @@ The application takes a single command as its first argument:
 - `read`: start only the reader, which watches Telegram and queues matching messages.
 - `send`: start only the send daemon, which processes queued candidates with the LLM system prompt from `analyze-prompt.md` (overridable) and posts the approved messages.
 - `send-test-report`: send a test message to the configured report target.
+- `report <chat_id> <prompt_file>`: analyze the previous full local day of stored messages for that chat with the given prompt and post the summary to the report chat. The chat must be in the monitored `NEWS_FOLDER` and already indexed by the reader.
 
 ## Setting up
 
@@ -41,15 +42,16 @@ The application takes a single command as its first argument:
 - `EXCLUDE_FROM`: comma-separated sender ids whose messages are ignored completely.
 - `MAX_MESSAGE_AGE`: how long to keep the messages for, in seconds. Defaults to 7 days.
 - `NEWS_FOLDER`: the name of the Telegram folder whose chats are watched. Defaults to `News`. Only chats in this folder are stored, queued, and marked read.
-- `NEWS_SCOUT_PROMPT`: the system prompt used by the `send` command, given inline.
-- `NEWS_SCOUT_PROMPT_FILE`: a file whose contents are used as the `send` system prompt, read once at startup.
-- `OPENROUTER_API_KEY`: the OpenRouter API key used by the `send` command.
-- `OPENROUTER_MODEL`: the OpenRouter model slug used by the `send` command. Defaults to `google/gemini-3.8-flash`.
+- `NEWS_SCOUT_PROMPT`: the system prompt used by the `send` and `run` commands, given inline.
+- `NEWS_SCOUT_PROMPT_FILE`: a file whose contents are used as the `send` and `run` system prompt, read once at startup.
+- `OPENROUTER_API_KEY`: the OpenRouter API key used by the `send` and `report` commands.
+- `OPENROUTER_MODEL`: the OpenRouter model slug used by the `send` and `report` commands. Defaults to `google/gemini-3.8-flash`.
 - `REPORT_CHAT_ID`: the chat where the bot sends reports. Either a plain chat id (`-12345`) or a `chat_id:thread_id` pair (`-12345:1`) to post to a forum topic.
+- `REPORT_MAX_CHARS`: the maximum number of characters of the message log sent to the model by `report`. Defaults to 100,000; `0` disables truncation.
 - `REPORT_TOKEN`: the bot API token for responses.
 - `SENTRY_DSN`: the URL to send [Sentry](https://sentry.io/) errors to.
 - `SESSION_FILE`: a file used by the Telegram connector to store the authentication state. Keep it on a secure persistent storage. Defaults to `var/session.dat`.
 
 Every option can be configured via a file instead of a direct environment variable using the `_FILE` suffix. For example, if `API_HASH` has to be read from a file named `/run/secrets/api_hash`, set `API_HASH_FILE=/run/secrets/api_hash`.
 
-The system prompt is resolved once at startup by every command: it is read from `analyze-prompt.md` in the process working directory (the image copies it to `/app`) unless `NEWS_SCOUT_PROMPT` or `NEWS_SCOUT_PROMPT_FILE` overrides it. A missing prompt (no override and no default file) is a hard error.
+The `send` and `run` commands resolve the system prompt once at startup: it is read from `analyze-prompt.md` in the process working directory (the image copies it to `/app`) unless `NEWS_SCOUT_PROMPT` or `NEWS_SCOUT_PROMPT_FILE` overrides it. A missing prompt (no override and no default file) is a hard error for them. The `report` command does not use the system prompt: it reads the prompt file given on its command line.

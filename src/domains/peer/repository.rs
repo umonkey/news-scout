@@ -37,7 +37,6 @@ impl PeerRepository {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub async fn get_peer(&self, id: i64) -> Result<Option<Peer>> {
         let mut rows = self
             .connection
