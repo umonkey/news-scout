@@ -84,8 +84,14 @@ impl TelegramClient {
         self.client.iter_messages(peer)
     }
 
-    pub async fn check_authorization(&self) -> Result<()> {
-        if self.client.is_authorized().await? {
+    pub async fn is_authorized(&self) -> Result<bool> {
+        Ok(self.client.is_authorized().await?)
+    }
+
+    /// Runs the interactive QR-code sign-in flow.
+    pub async fn authorize(&self) -> Result<()> {
+        if self.is_authorized().await? {
+            log::info!("Already authorized.");
             return Ok(());
         }
 
@@ -101,7 +107,7 @@ impl TelegramClient {
             })
             .await?;
 
-        while !self.client.is_authorized().await? {
+        while !self.is_authorized().await? {
             match current_token_object {
                 tl::enums::auth::LoginToken::Token(ref t) => {
                     // 2. Display the QR Code
@@ -283,6 +289,12 @@ impl TelegramClient {
                 print!("Password: ");
                 io::stdout().flush()?;
                 let password = rpassword::read_password()?;
+
+                if password.trim().is_empty() {
+                    return Err(anyhow!(
+                        "No 2FA password was read from the terminal. Run `./news-scout auth` with an interactive terminal attached."
+                    ));
+                }
 
                 self.client
                     .check_password(PasswordToken::new(p), password.trim())

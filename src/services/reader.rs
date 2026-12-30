@@ -67,7 +67,12 @@ impl ReaderService {
             .connect()
             .ok_or_else(|| anyhow::anyhow!("Client already connected or runner missing"))?;
 
-        self.client.check_authorization().await?;
+        if !self.client.is_authorized().await? {
+            return Err(crate::services::supervisor::FatalError(anyhow::anyhow!(
+                "Telegram session is not authorized. Run `./news-scout auth` in an interactive terminal to log in, then restart the service."
+            ))
+            .into());
+        }
 
         if let Err(e) = self.client.disable_incoming_requests().await {
             log::warn!("Could not disable incoming calls/secret chats for this session: {e}");

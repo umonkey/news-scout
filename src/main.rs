@@ -4,6 +4,7 @@ mod services;
 
 use anyhow::{Result, anyhow};
 use infra::config::Config;
+use infra::telegram::TelegramClient;
 use infra::telegram_bot::TelegramBot;
 use infra::util;
 use services::reader::ReaderService;
@@ -71,7 +72,7 @@ async fn main() -> Result<()> {
     let command = match args.get(1) {
         Some(cmd) => cmd.as_str(),
         None => {
-            eprintln!("Usage: news-scout <run|read|send|send-test-report|report>");
+            eprintln!("Usage: news-scout <run|read|auth|send|send-test-report|report>");
             std::process::exit(1);
         }
     };
@@ -176,6 +177,16 @@ async fn main() -> Result<()> {
             let mut reader = ReaderService::new(config).await?;
             reader.run(&mut shutdown).await?;
         }
+        "auth" => {
+            let client = TelegramClient::new(
+                config.api_id,
+                config.api_hash.clone(),
+                config.session_file.clone(),
+            )
+            .await?;
+
+            client.authorize().await?;
+        }
         "send" => {
             let (tx, rx) = watch::channel(false);
             spawn_signal_watcher(&tx);
@@ -203,7 +214,7 @@ async fn main() -> Result<()> {
         }
         _ => {
             eprintln!("Unknown command: {command}");
-            eprintln!("Usage: news-scout [run|read|send|send-test-report|report]");
+            eprintln!("Usage: news-scout [run|read|auth|send|send-test-report|report]");
             std::process::exit(1);
         }
     }

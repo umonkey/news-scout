@@ -23,6 +23,7 @@ The application takes a single command as its first argument:
 
 - `run`: the mode the container uses. Starts the reader and the sender together in one process, each supervised in place so a crash restarts it with backoff without disturbing the other. A fatal error stops both and exits non-zero, letting the container restart policy take over.
 - `read`: start only the reader, which watches Telegram and queues matching messages.
+- `auth`: run the interactive QR-code login flow in an attached terminal and save the session, then exit. Required once before `run` or `read` can use the session; the daemon does not prompt for login itself.
 - `send`: start only the send daemon, which processes queued candidates with the LLM system prompt from `analyze-prompt.md` (overridable) and posts the approved messages.
 - `send-test-report`: send a test message to the configured report target.
 - `report <chat_id> <prompt_file> [--send]`: analyze the previous full local day of stored messages for that chat with the given prompt. Without `--send` the summary is printed to stdout; with it, the summary is posted to the report chat. The chat must be in the monitored `NEWS_FOLDER` and already indexed by the reader.
@@ -32,7 +33,7 @@ The application takes a single command as its first argument:
 1. Sign up for an application at [my.telegram.org](https://my.telegram.org/apps). Specify "other" as the type. Record app id and hash.
 2. Put them in the environment variables `API_ID` and `API_HASH`.
 3. Configure other environment variables listed below.
-4. Run the app, it will guide you through the log in phase using the QR-code login flow.
+4. Log in with an interactive terminal attached so the QR code and 2FA password prompt work, for example `./news-scout auth` or, inside Docker, `docker compose run --rm -it <service> ./news-scout auth`. The session is saved to `SESSION_FILE`; then start the normal daemon (`run` or `read`).
 
 ## Runtime Configuration
 
