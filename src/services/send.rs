@@ -3,6 +3,7 @@ use crate::infra::config::Config;
 use crate::infra::db::Db;
 use crate::infra::llm::LlmClient;
 use crate::infra::telegram_bot::TelegramBot;
+use crate::infra::telemetry;
 use crate::infra::util;
 use crate::infra::util::ShutdownRx;
 use anyhow::{Result, anyhow};
@@ -48,7 +49,7 @@ impl SendService {
                 Ok(next) => next,
                 Err(e) => {
                     log::error!("Failed to read the candidate queue: {e}");
-                    sentry::capture_error(&*e);
+                    telemetry::capture_error(&*e);
 
                     if !self.wait(60, shutdown).await {
                         return Ok(());
@@ -70,7 +71,7 @@ impl SendService {
                 Ok(()) => {
                     if let Err(e) = self.candidate_repo.delete(candidate.id).await {
                         log::error!("Failed to delete candidate {}: {e}", candidate.id);
-                        sentry::capture_error(&*e);
+                        telemetry::capture_error(&*e);
 
                         if !self.wait(60, shutdown).await {
                             return Ok(());
@@ -87,7 +88,7 @@ impl SendService {
                 }
                 Err(e) => {
                     log::error!("Failed to process candidate {}: {e}", candidate.id);
-                    sentry::capture_error(&*e);
+                    telemetry::capture_error(&*e);
 
                     if !self.wait(60, shutdown).await {
                         return Ok(());

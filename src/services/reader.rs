@@ -7,8 +7,8 @@ use crate::domains::peer::PeerRepository;
 use crate::infra::config::Config;
 use crate::infra::db::Db;
 use crate::infra::telegram::TelegramClient;
-use crate::infra::util;
-use crate::infra::util::ShutdownRx;
+use crate::infra::telemetry;
+use crate::infra::util::{self, Backoff, ShutdownRx};
 use anyhow::Result;
 use futures::FutureExt;
 use grammers_client::message::Message as ClientMessage;
@@ -16,6 +16,7 @@ use grammers_client::peer::Peer as ClientPeer;
 use grammers_client::update::Message as UpdateMessage;
 use grammers_client::update::MessageDeletion;
 use grammers_client::update::Update;
+use grammers_mtsender::InvocationError;
 use grammers_session::types::PeerRef;
 use grammers_tl_types as tl;
 use std::time::Duration;
@@ -90,7 +91,27 @@ impl ReaderService {
         maintenance.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         maintenance.tick().await; // consume the immediate first tick
 
+        let mut stream_backoff = Backoff::new();
+        let mut stream_retry_delay: Option<Duration> = None;
+
         loop {
+            if let Some(delay) = stream_retry_delay.take() {
+                log::info!("Retrying Telegram update stream in {}s.", delay.as_secs());
+
+                let mut shutdown_rx = shutdown.clone();
+
+                tokio::select! {
+                    _ = util::sleep(delay.as_secs()) => {}
+                    _ = util::wait_shutdown(&mut shutdown_rx) => {}
+                    res = &mut runner_handle => {
+                        match res {
+                            Ok(_) => return Err(anyhow::anyhow!("Telegram background runner exited unexpectedly")),
+                            Err(e) => return Err(anyhow::anyhow!("Telegram background runner panicked: {}", e)),
+                        }
+                    }
+                }
+            }
+
             let mut folder_changed = false;
             let mut sync_cursor = false;
             let mut should_exit = false;
@@ -103,23 +124,27 @@ impl ReaderService {
                     }
                 }
                 update = stream.next() => {
+                    if update.is_ok() {
+                        stream_backoff.reset();
+                    }
+
                     match update {
                         Ok(Update::NewMessage(message)) => {
                             if let Err(e) = self.handle_new_message(&message).await {
                                 log::error!("Error handling new message: {e}");
-                                sentry::capture_error(&*e);
+                                telemetry::capture_error(&*e);
                             }
                         }
                         Ok(Update::MessageEdited(message)) => {
                             if let Err(e) = self.handle_edited_message(&message).await {
                                 log::error!("Error handling edited message: {e}");
-                                sentry::capture_error(&*e);
+                                telemetry::capture_error(&*e);
                             }
                         }
                         Ok(Update::MessageDeleted(deletion)) => {
                             if let Err(e) = self.handle_message_deletion(&deletion).await {
                                 log::error!("Error handling message deletion: {e}");
-                                sentry::capture_error(&*e);
+                                telemetry::capture_error(&*e);
                             }
                         }
                         Ok(other) if is_folder_update(&other) => {
@@ -129,20 +154,20 @@ impl ReaderService {
                         Ok(other) => {
                             log::debug!("Ignoring update: {other:?}");
                         }
+                        Err(e) if is_fatal_session_error(&e) => {
+                            log::error!(
+                                "FATAL: Telegram session is no longer valid ({e}). This usually means the session was logged out, revoked, or used on multiple machines. Please replace the session file and re-authenticate the bot. Process will terminate."
+                            );
+
+                            return Err(crate::services::supervisor::FatalError(anyhow::anyhow!(
+                                "Telegram session invalidated ({e})"
+                            ))
+                            .into());
+                        }
                         Err(e) => {
-                            if e.is("AUTH_KEY_DUPLICATED") {
-                                log::error!(
-                                    "FATAL: Telegram session has been invalidated (AUTH_KEY_DUPLICATED). This usually happens when the same session is used on multiple machines. Please remove the session file and re-authenticate the bot. Process will terminate."
-                                );
-
-                                return Err(crate::services::supervisor::FatalError(anyhow::anyhow!(
-                                    "Telegram session invalidated (AUTH_KEY_DUPLICATED)"
-                                ))
-                                .into());
-                            }
-
                             log::error!("Error receiving update: {e}");
-                            sentry::capture_error(&e);
+                            telemetry::capture_error(&e);
+                            stream_retry_delay = Some(stream_backoff.next());
                         }
                     }
                 }
@@ -173,7 +198,7 @@ impl ReaderService {
                     Ok(_) => {}
                     Err(e) => {
                         log::error!("Cleanup failed: {e}");
-                        sentry::capture_error(&*e);
+                        telemetry::capture_error(&*e);
                     }
                 }
             }
@@ -204,7 +229,7 @@ impl ReaderService {
                 let chat_name = dialog.peer().name().unwrap_or("Unknown");
 
                 log::error!("Backfill failed for '{chat_name}' ({id}): {e}");
-                sentry::capture_error(&*e);
+                telemetry::capture_error(&*e);
             }
         }
 
@@ -429,7 +454,7 @@ impl ReaderService {
             }
             Err(e) => {
                 log::error!("Failed to refresh folder '{}': {e}", folder_name);
-                sentry::capture_error(&*e);
+                telemetry::capture_error(&*e);
             }
         }
     }
@@ -527,6 +552,19 @@ impl ReaderService {
 
         Ok(peer_id)
     }
+}
+
+fn is_fatal_session_error(error: &InvocationError) -> bool {
+    [
+        "AUTH_KEY_UNREGISTERED",
+        "AUTH_KEY_DUPLICATED",
+        "AUTH_KEY_INVALID",
+        "SESSION_REVOKED",
+        "USER_DEACTIVATED",
+        "USER_DEACTIVATED_BAN",
+    ]
+    .iter()
+    .any(|code| error.is(code))
 }
 
 fn is_folder_update(update: &Update) -> bool {

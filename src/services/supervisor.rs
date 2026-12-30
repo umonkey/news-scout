@@ -1,4 +1,5 @@
-use crate::infra::util::{self, ShutdownRx};
+use crate::infra::telemetry;
+use crate::infra::util::{self, Backoff, ShutdownRx};
 use anyhow::Result;
 use futures::FutureExt;
 use std::any::Any;
@@ -6,10 +7,6 @@ use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// Starting delay of the per-task restart backoff.
-const BACKOFF_START: Duration = Duration::from_secs(1);
-/// Maximum delay between restart attempts.
-const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// A run that stayed up this long is considered healthy, so the backoff resets.
 const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(60);
 
@@ -30,28 +27,6 @@ impl std::fmt::Display for FatalError {
 impl std::error::Error for FatalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.0.source()
-    }
-}
-
-struct Backoff {
-    current: Duration,
-}
-
-impl Backoff {
-    fn new() -> Self {
-        Self {
-            current: BACKOFF_START,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.current = BACKOFF_START;
-    }
-
-    fn next(&mut self) -> Duration {
-        let delay = self.current;
-        self.current = (self.current * 2).min(BACKOFF_MAX);
-        delay
     }
 }
 
@@ -95,7 +70,7 @@ where
             }
             Ok(Err(e)) if e.downcast_ref::<FatalError>().is_some() => {
                 log::error!("{name} task hit a fatal error: {e}");
-                sentry::capture_error(&*e);
+                telemetry::capture_error(&*e);
 
                 let _ = shutdown.send(true);
 
@@ -103,12 +78,13 @@ where
             }
             Ok(Err(e)) => {
                 log::error!("{name} task failed: {e}");
-                sentry::capture_error(&*e);
+                telemetry::capture_error(&*e);
             }
             Err(panic) => {
                 let message = panic_message(&*panic);
+                let error = anyhow::anyhow!("{name} task panicked: {message}");
                 log::error!("{name} task panicked: {message}");
-                sentry::capture_error(&*anyhow::anyhow!("{name} task panicked: {message}"));
+                telemetry::capture_error(&*error);
             }
         }
 
