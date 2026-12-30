@@ -33,6 +33,7 @@ ENV TZ=Asia/Yerevan
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends \
     libsqlite3-0 \
     sqlite3 \
+    procps \
     ca-certificates \
     tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
